@@ -31,9 +31,22 @@ const TOOLS = [
         tags: { type: 'string', description: 'Optional comma-separated tags.' },
         workspace: { type: 'string', description: 'Optional project/workspace name.' },
         importance: { type: 'number', description: 'Importance 1-5 (default 3; 5 = core preference/rule).' },
-        half_life_days: { type: 'number', description: 'Freshness half-life in days (defaults by category: preference=365, decision/pitfall=90, project=60, fact=30, handoff=14).' }
+        half_life_days: { type: 'number', description: 'Freshness half-life in days (defaults by category: preference=365, decision/pitfall=90, project=60, fact=30, handoff=14).' },
+        pinned: { type: 'boolean', description: 'Pin as an eternal core memory (100% freshness, never decays).' }
       },
       required: ['content']
+    }
+  },
+  {
+    name: 'neko_memory_pin',
+    description: 'Pin or unpin a memory by ID as an eternal core memory (never decays, always 100% freshness).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'number', description: 'Memory ID.' },
+        pinned: { type: 'boolean', description: 'True to pin (default), false to unpin.' }
+      },
+      required: ['id']
     }
   },
   {
@@ -117,13 +130,26 @@ function handleCallTool(name, args = {}) {
       tags: args.tags || '',
       workspace: args.workspace || '',
       importance: args.importance,
-      half_life_days: args.half_life_days
+      half_life_days: args.half_life_days,
+      pinned: Boolean(args.pinned)
     });
     const m = res.memory;
     return {
       content: [{
         type: 'text',
-        text: `已${res.action === 'created' ? '记住' : '更新合并'}记忆 #${m.id} [${m.category} | 半衰期 ${m.half_life_days} 天]：${m.content}`
+        text: `已${res.action === 'created' ? '记住' : '更新合并'}记忆 #${m.id} [${m.category} | ${m.pinned ? '📌 永驻星核' : `半衰期 ${m.half_life_days} 天`}]：${m.content}`
+      }]
+    };
+  }
+
+  if (name === 'neko_memory_pin') {
+    const m = store.pin(args.id, args.pinned !== false);
+    return {
+      content: [{
+        type: 'text',
+        text: m
+          ? (m.pinned ? `已将记忆 #${m.id} 固定为永驻星核（永不衰减，恒定 100% 鲜活）。` : `已取消记忆 #${m.id} 的星核固定。`)
+          : `未找到记忆 #${args.id}。`
       }]
     };
   }
@@ -209,7 +235,7 @@ rl.on('line', (line) => {
         result: {
           protocolVersion: '2024-11-05',
           capabilities: { tools: {} },
-          serverInfo: { name: 'neko-memory', version: '1.1.0' }
+          serverInfo: { name: 'neko-memory', version: '2.0.0' }
         }
       });
     } else if (method === 'tools/list') {

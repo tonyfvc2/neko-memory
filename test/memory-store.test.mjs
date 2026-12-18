@@ -81,7 +81,7 @@ test('export and import round-trip for JSON, CSV, and Markdown with duplicate st
   const dst = makeTempStore();
   try {
     src.store.remember({
-      content: '用户喜欢把项目放在 F:\\Gemini工作区，含逗号,与"引号"测试',
+      content: '用户喜欢把项目放在 D:\\Projects\\my-app，含逗号,与"引号"测试',
       category: 'preference',
       tags: '偏好,路径',
       workspace: 'neko-memory'
@@ -127,7 +127,7 @@ test('export and import round-trip for JSON, CSV, and Markdown with duplicate st
     const csvPre = dst.store.previewImport({ content: csvExp.content, filename: csvExp.filename, duplicate_strategy: 'allow_all' });
     assert.equal(csvPre.format, 'csv');
     assert.equal(csvPre.total, 2);
-    assert.equal(csvPre.items[0].content, '用户喜欢把项目放在 F:\\Gemini工作区，含逗号,与"引号"测试');
+    assert.equal(csvPre.items[0].content, '用户喜欢把项目放在 D:\\Projects\\my-app，含逗号,与"引号"测试');
     assert.equal(csvPre.planned.create, 2);
 
     // 3. Markdown export & parse
@@ -141,5 +141,125 @@ test('export and import round-trip for JSON, CSV, and Markdown with duplicate st
     dst.store.db.close();
     fs.rmSync(src.dir, { recursive: true, force: true });
     fs.rmSync(dst.dir, { recursive: true, force: true });
+  }
+});
+
+test('v2.0 features: pin core, diagnostics/merge, profile, manual links, batch actions, and snapshots', () => {
+  const { store, dir } = makeTempStore();
+  try {
+    // 1. Pin eternal core -> never decays even when old
+    const m1 = store.remember({ content: '永远用简洁友好的中文回复并称呼猫猫', category: 'preference', tags: '核心,称呼', pinned: true });
+    assert.equal(m1.memory.pinned, true);
+    assert.equal(m1.memory.freshness_pct, 100);
+    // Simulate 400 days old last_recalled_at -> still 100% because pinned!
+    store.db.prepare('UPDATE memories SET last_recalled_at = ? WHERE id = ?').run(Date.now() - 400 * 86400000, m1.memory.id);
+    assert.equal(store.getById(m1.memory.id).freshness_pct, 100);
+
+    // 2. Fading memory detection + wake
+    const mFade = store.remember({ content: '临时调试日志路径位于 logs/debug.log', category: 'fact', tags: '临时' });
+    store.db.prepare('UPDATE memories SET last_recalled_at = ? WHERE id = ?').run(Date.now() - 90 * 86400000, mFade.memory.id);
+    const diag1 = store.getDiagnostics({ fade_threshold: 30 });
+    assert.ok(diag1.fading.some((x) => x.id === mFade.memory.id));
+    store.wakeMemories([mFade.memory.id]);
+    assert.equal(store.getById(mFade.memory.id).freshness_pct, 100);
+
+    // 3. Duplicate pair detection + merge
+    const mDupA = store.remember({ content: '构建前端项目时必须使用 Node 24 并启用 TypeScript 严格模式检查', category: 'project', tags: '构建,TS' });
+    const mDupB = store.remember({ content: '前端项目构建需要使用 Node 24 与 TypeScript 严格模式检查配置', category: 'project', tags: '前端' });
+    const diag2 = store.getDiagnostics({ similarity_threshold: 0.35 });
+    assert.ok(diag2.duplicates.length >= 1);
+    const merged = store.mergeDuplicates(mDupA.memory.id, mDupB.memory.id);
+    assert.equal(merged.ok, true);
+    assert.ok(merged.memory.tags.includes('前端'));
+    assert.equal(store.getById(mDupB.memory.id).archived, 1);
+
+    // 4. Manual link in star map graph
+    const linkRes = store.addLink(m1.memory.id, mDupA.memory.id, '前置规范');
+    assert.equal(linkRes.ok, true);
+    const g = store.getGraph();
+    assert.ok(g.edges.some((e) => e.manual === true && e.relation === '前置规范'));
+
+    // 5. User profile card & AGENTS.md export
+    const profile = store.getUserProfile();
+    assert.equal(profile.ok, true);
+    assert.equal(profile.sections.pinned.length, 1);
+    assert.ok(profile.agents_md_zh.includes('永驻星核'));
+    assert.ok(profile.agents_md_en.includes('Pinned Rules'));
+
+    // 6. Batch actions + selected-only export + safety snapshot time machine
+    const snap = store.createSnapshot({ label: 'v2 test checkpoint' });
+    assert.ok(snap.id.startsWith('snap-'));
+    const batchTag = store.batchAction({ ids: [m1.memory.id, mFade.memory.id], action: 'add_tags', tags: '批量标签' });
+    assert.equal(batchTag.affected, 2);
+    assert.ok(store.getById(mFade.memory.id).tags.includes('批量标签'));
+
+    const selExp = store.exportMemories({ format: 'json', ids: [m1.memory.id] });
+    assert.equal(selExp.count, 1);
+
+    // Batch delete + rollback via snapshot!
+    const beforeCount = store.getStats().active_count;
+    store.batchAction({ ids: [mFade.memory.id], action: 'delete' });
+    assert.equal(store.getById(mFade.memory.id), null);
+    const restored = store.restoreSnapshot(snap.id);
+    assert.equal(restored.ok, true);
+    assert.ok(store.getById(mFade.memory.id) !== null);
+    assert.equal(store.getStats().active_count, beforeCount);
+  } finally {
+    store.db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('v2.0 semantic positive persona engine (In Gemini\'s Eyes)', () => {
+  const { dir, store } = makeTempStore();
+  try {
+    // Empty DB should still return warm, positive starter traits
+    const emptyProfile = store.getUserProfile();
+    assert.equal(emptyProfile.ok, true);
+    assert.ok(emptyProfile.persona);
+    assert.ok(emptyProfile.persona.traits.length >= 3);
+    assert.equal(emptyProfile.persona.dimensions.length, 5);
+
+    // Photography + Loves-Life memories
+    store.remember({
+      content: '经常让 Gemini 帮忙润色和调色周末拍摄的夕阳人像与胶片质感照片，偏好自然清透的构图与光影。',
+      category: 'preference',
+      tags: ['摄影', '修图', '调色'],
+      importance: 5,
+      pinned: true
+    });
+    store.remember({
+      content: '非常热爱生活，喜欢周末去公园散步、打卡手冲咖啡店，记录下四季变换和旅途里的温暖日常小确幸。',
+      category: 'preference',
+      tags: ['生活', '咖啡', '旅行'],
+      importance: 5
+    });
+    store.remember({
+      content: '每次做完作品都很重视审美和交互细节，希望界面质感高级、动画顺滑。',
+      category: 'decision',
+      tags: ['审美', '设计'],
+      importance: 4
+    });
+
+    const p = store.getUserProfile();
+    assert.equal(p.ok, true);
+    const ids = p.persona.traits.map((t) => t.id);
+    assert.ok(ids.includes('photography'), `Expected photography trait, got: ${ids.join(', ')}`);
+    assert.ok(ids.includes('life_lover'), `Expected life_lover trait, got: ${ids.join(', ')}`);
+
+    const photoTrait = p.persona.traits.find((t) => t.id === 'photography');
+    assert.equal(photoTrait.title_zh, '喜爱摄影');
+    assert.ok(photoTrait.evidence.length >= 1);
+
+    const lifeTrait = p.persona.traits.find((t) => t.id === 'life_lover');
+    assert.equal(lifeTrait.title_zh, '热爱生活');
+    assert.ok(lifeTrait.evidence.length >= 1);
+
+    assert.ok(p.persona.letter_zh.includes('Gemini'));
+    assert.ok(p.persona.letter_en.includes('Gemini'));
+    assert.ok(p.persona.dimensions.every((d) => d.value >= 68 && d.value <= 99));
+  } finally {
+    store.db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

@@ -3,7 +3,7 @@
   "args": ["server.mjs"],
   "restart_policy": "always",
   "display_name": "猫猫的记忆",
-  "description": "长期记忆星图与管理面板：2D/3D 发光星团星图、按证据召回测试、多维筛选编辑，以及支持 JSON/CSV/Markdown 预览校验的一键导入与导出。",
+  "description": "长期记忆 v2.0 面板：2D/3D 发光星图（含永驻星核光环、手动连线、时间轴回放）、体检去重诊断、用户档案卡、中英双语切换、批量操作、防误删快照与导入导出。",
   "has_web_ui": true,
   "agent_permissions": {
     "allows_user_interactions": true
