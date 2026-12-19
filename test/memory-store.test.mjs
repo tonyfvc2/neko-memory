@@ -263,3 +263,14 @@ test('v2.0 semantic positive persona engine (In Gemini\'s Eyes)', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('sets SQLite busy_timeout for concurrent WAL access', () => {
+  const { store, dir } = makeTempStore();
+  try {
+    const row = store.db.prepare('PRAGMA busy_timeout;').get();
+    assert.equal(row.timeout, 5000);
+  } finally {
+    store.db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
